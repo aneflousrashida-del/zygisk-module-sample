@@ -1,4 +1,4 @@
-name: Build Zygisk Module
+name: Build Riru Speed Module
 on: [push, workflow_dispatch]
 jobs:
   build:
@@ -11,9 +11,9 @@ jobs:
           java-version: '17'
       - name: Build Shared Library
         run: chmod +x gradlew && ./gradlew assembleRelease
-      - name: Package Magisk Module
+      - name: Package Riru Module
         run: |
-          mkdir -p magisk_mod/zygisk magisk_mod/META-INF/com/google/android
+          mkdir -p magisk_mod/riru/lib64 magisk_mod/riru/lib magisk_mod/META-INF/com/google/android
           cat << 'EOF' > magisk_mod/META-INF/com/google/android/update-binary
           #!/sbin/sh
           umask 022
@@ -21,7 +21,7 @@ jobs:
           OUTFD=$2
           ZIPFILE=$3
           mount /data 2>/dev/null
-          MODPATH=/data/adb/modules_update/zygisk_speed_mod
+          MODPATH=/data/adb/modules_update/riru_speed_mod
           rm -rf $MODPATH 2>/dev/null
           mkdir -p $MODPATH
           unzip -o "$ZIPFILE" -x 'META-INF/*' -d $MODPATH >&2
@@ -31,22 +31,26 @@ jobs:
           }
           set_perm_recursive $MODPATH 0 0 0755 0644
           touch $MODPATH/update
-          cp -af $MODPATH/module.prop /data/adb/modules/zygisk_speed_mod/module.prop 2>/dev/null || { mkdir -p /data/adb/modules/zygisk_speed_mod; cp -af $MODPATH/module.prop /data/adb/modules/zygisk_speed_mod/module.prop; }
+          cp -af $MODPATH/module.prop /data/adb/modules/riru_speed_mod/module.prop 2>/dev/null || { mkdir -p /data/adb/modules/riru_speed_mod; cp -af $MODPATH/module.prop /data/adb/modules/riru_speed_mod/module.prop; }
           exit 0
           EOF
           echo "#MAGISK" > magisk_mod/META-INF/com/google/android/updater-script
           cat << 'EOF' > magisk_mod/module.prop
-          id=zygisk_speed_mod
-          name=Zygisk Speed Module
+          id=riru_speed_mod
+          name=Riru - Speed Module
           version=v1.0
           versionCode=1
           author=Developer
-          description=CustomTimeDilation Speed Module
+          description=CustomTimeDilation Speed Module for Riru v26
+          minMagisk=24000
           EOF
-          cp module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a/libexample.so magisk_mod/zygisk/arm64-v8a.so
-          cd magisk_mod && zip -r ../Zygisk-Speed-Module.zip *
+          cp module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a/libexample.so magisk_mod/riru/lib64/libriru_speed_mod.so
+          if [ -f "module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/armeabi-v7a/libexample.so" ]; then
+            cp module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/armeabi-v7a/libexample.so magisk_mod/riru/lib/libriru_speed_mod.so
+          fi
+          cd magisk_mod && zip -r ../Riru-Speed-Module.zip *
       - name: Upload Module
         uses: actions/upload-artifact@v4
         with:
-          name: Zygisk-Speed-Module
-          path: Zygisk-Speed-Module.zip
+          name: Riru-Speed-Module
+          path: Riru-Speed-Module.zip
