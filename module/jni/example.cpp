@@ -5,17 +5,23 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <jni.h>
 
 // --- الإزاحات المؤكدة من لعبتك ---
-constexpr uintptr_t OFFSET_GWORLD              = 0xA62A260;
-constexpr uintptr_t OFFSET_GAME_INSTANCE       = 0x0180;
-constexpr uintptr_t OFFSET_LOCAL_PLAYERS       = 0x0038;
-constexpr uintptr_t OFFSET_PLAYER_CONTROLLER   = 0x0030;
-constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN   = 0x02A0;
-constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION= 0x0098;
+constexpr uintptr_t OFFSET_GWORLD               = 0xA62A260;
+constexpr uintptr_t OFFSET_GAME_INSTANCE        = 0x0180;
+constexpr uintptr_t OFFSET_LOCAL_PLAYERS        = 0x0038;
+constexpr uintptr_t OFFSET_PLAYER_CONTROLLER    = 0x0030;
+constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN    = 0x02A0;
+constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION = 0x0098;
 
 // السرعة المطلوبة (1.5x)
 constexpr float TARGET_SPEED = 1.5f;
+
+// اسم حزمة اللعبة المستهدفة
+constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
+
+static bool shouldInject = false;
 
 uintptr_t GetLibBase(const char* libName) {
     FILE* fp = fopen("/proc/self/maps", "r");
@@ -72,8 +78,68 @@ void SpeedHackThread() {
     }
 }
 
-// نقطة البداية التلقائية عند تحميل المكتبة عبر LD_PRELOAD
-__attribute__((constructor))
-void InitSpeedModule() {
-    std::thread(SpeedHackThread).detach();
+// --- دوال Riru v26 القياسية ---
+static void forkAndSpecializePre(
+        JNIEnv* env, jclass clazz, jint* uid, jint* gid, jintArray* gids, jint* runtimeFlags,
+        jobjectArray* rlimits, jint* mountExternal, jstring* seInfo, jstring* niceName,
+        jintArray* fdsToClose, jintArray* fdsToIgnore, jboolean* is_child_zygote,
+        jstring* instructionSet, jstring* appDataDir, jboolean* isTopApp,
+        jobjectArray* pkgDataInfoList, jobjectArray* whitelistedDataInfoList,
+        jboolean* bindMountAppDataDirs, jboolean* bindMountAppStorageDirs) {
+    if (niceName && *niceName) {
+        const char* process = env->GetStringUTFChars(*niceName, nullptr);
+        if (process && strcmp(process, TARGET_PACKAGE) == 0) {
+            shouldInject = true;
+        }
+        if (process) env->ReleaseStringUTFChars(*niceName, process);
+    }
+}
+
+static void forkAndSpecializePost(JNIEnv* env, jclass clazz, jint res) {
+    if (res == 0 && shouldInject) {
+        std::thread(SpeedHackThread).detach();
+    }
+}
+
+struct RiruVersionedModuleInfo {
+    int moduleApiVersion;
+    void* moduleInfo;
+};
+
+struct RiruModuleInfoV26 {
+    int supportHide;
+    int version;
+    const char* versionName;
+    void (*onModuleLoaded)();
+    int (*shouldSkipUid)(int uid);
+    void (*forkAndSpecializePre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jintArray*, jintArray*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jobjectArray*);
+    void (*forkAndSpecializePost)(JNIEnv*, jclass, jint);
+    void (*forkSystemServerPre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jlong*, jlong*);
+    void (*forkSystemServerPost)(JNIEnv*, jclass, jint);
+    void (*specializeAppProcessPre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jobjectArray*);
+    void (*specializeAppProcessPost)(JNIEnv*, jclass);
+};
+
+static RiruModuleInfoV26 moduleInfo = {
+    .supportHide = 1,
+    .version = 1,
+    .versionName = "1.0",
+    .onModuleLoaded = nullptr,
+    .shouldSkipUid = nullptr,
+    .forkAndSpecializePre = forkAndSpecializePre,
+    .forkAndSpecializePost = forkAndSpecializePost,
+    .forkSystemServerPre = nullptr,
+    .forkSystemServerPost = nullptr,
+    .specializeAppProcessPre = nullptr,
+    .specializeAppProcessPost = nullptr
+};
+
+static RiruVersionedModuleInfo versionedModuleInfo = {
+    .moduleApiVersion = 26,
+    .moduleInfo = &moduleInfo
+};
+
+extern "C" __attribute__((visibility("default")))
+void* init(void* arg) {
+    return &versionedModuleInfo;
 }
