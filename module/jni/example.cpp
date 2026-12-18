@@ -5,86 +5,127 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 #include <jni.h>
 
-// --- الإزاحات المؤكدة من لعبتك و صورتك ---
-constexpr uintptr_t OFFSET_GWORLD                  = 0xA62A260;
-constexpr uintptr_t OFFSET_PERSISTENT_LEVEL        = 0x0030; // UWorld::PersistentLevel
-constexpr uintptr_t OFFSET_TIME_DILATION           = 0x02E8; // AWorldSettings::TimeDilation
-constexpr uintptr_t OFFSET_MAX_GLOBAL_TIME_DILATION= 0x02F8; // AWorldSettings::MaxGlobalTimeDilation
-
-// --- السرعة العامة المطلوبة (عدّلها كما تريد: 1.3f أو 1.5f أو 2.0f) ---
-constexpr float GLOBAL_SPEED = 1.5f;
-
-// اسم حزمة اللعبة المستهدفة
 constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
+constexpr int TARGET_STAT_VALUE = 99; // القيمة المطلوبة للطاقات (99)
 
 static bool shouldInject = false;
 
-uintptr_t GetLibBase(const char* libName) {
-    FILE* fp = fopen("/proc/self/maps", "r");
-    if (!fp) return 0;
-    char line[512];
-    uintptr_t base = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, libName)) {
-            base = strtoull(line, nullptr, 16);
-            break;
+// البصمة الكاملة لطاقات Diego Forlán (26 طاقة بالترتيب الرسمي للعبة)
+// 1. القيم الأساسية (Normal)
+constexpr int32_t FORLAN_NORMAL[26] = {
+    89, 84, 81, 82, 72, 70, 89, 72, 88, 89, // هجوم وتمرير وتسديد
+    80, 86, 89, 70, 76, 85, 79,             // سرعة، تسارع، قوة تسديد، قفز، التحام، توازن، لياقة
+    48, 48, 57, 52,                         // دفاع
+    40, 40, 40, 40, 40                      // حراسة مرمى
+};
+
+// 2. القيم بعد البوستر/المدرب (Current)
+constexpr int32_t FORLAN_CURRENT[26] = {
+    97, 88, 83, 84, 75, 72, 93, 74, 91, 92,
+    86, 94, 92, 72, 78, 88, 85,
+    49, 49, 59, 54,
+    41, 41, 41, 41, 41
+};
+
+// دالة للتحقق مما إذا كانت الكتلة في الذاكرة تمثل 26 طاقة لاعب صالحة (بين 40 و 110)
+bool IsValidPlayerStatsBlock32(const int32_t* ptr) {
+    int validCount = 0;
+    for (int i = 0; i < 26; ++i) {
+        if (ptr[i] >= 40 && ptr[i] <= 115) {
+            validCount++;
+        } else {
+            return false;
         }
     }
-    fclose(fp);
-    return base;
+    return validCount == 26;
 }
 
-bool IsValidPtr(uintptr_t addr) {
-    return (addr >= 0x10000000 && addr <= 0x7FFFFFFFFFFF);
-}
-
-template <typename T>
-T ReadMem(uintptr_t addr) {
-    if (!IsValidPtr(addr)) return T{};
-    return *reinterpret_cast<T*>(addr);
-}
-
-void SpeedHackThread() {
-    uintptr_t ue4Base = 0;
-    while ((ue4Base = GetLibBase("libUE4.so")) == 0) {
-        sleep(1);
+bool IsValidPlayerStatsBlock8(const uint8_t* ptr) {
+    for (int i = 0; i < 26; ++i) {
+        if (ptr[i] < 40 || ptr[i] > 115) return false;
     }
-    sleep(5);
+    return true;
+}
 
-    // الإزاحات المحتملة لمؤشر WorldSettings داخل ULevel في UE4
-    constexpr uintptr_t POSSIBLE_WS_OFFSETS[] = {0x0248, 0x0250, 0x0240, 0x0258};
+void ScanAndModifyStats() {
+    FILE* fp = fopen("/proc/self/maps", "r");
+    if (!fp) return;
 
-    while (true) {
-        uintptr_t gWorld = ReadMem<uintptr_t>(ue4Base + OFFSET_GWORLD);
-        if (IsValidPtr(gWorld)) {
-            uintptr_t level = ReadMem<uintptr_t>(gWorld + OFFSET_PERSISTENT_LEVEL);
-            if (IsValidPtr(level)) {
-                for (uintptr_t wsOff : POSSIBLE_WS_OFFSETS) {
-                    uintptr_t worldSettings = ReadMem<uintptr_t>(level + wsOff);
-                    if (IsValidPtr(worldSettings)) {
-                        float* timeDilationPtr = reinterpret_cast<float*>(worldSettings + OFFSET_TIME_DILATION);
-                        float* maxGlobalPtr    = reinterpret_cast<float*>(worldSettings + OFFSET_MAX_GLOBAL_TIME_DILATION);
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        uintptr_t start = 0, end = 0;
+        char perms[5] = {0};
+        if (sscanf(line, "%lx-%lx %4s", &start, &end, perms) != 3) continue;
 
-                        float curTD  = *timeDilationPtr;
-                        float curMax = *maxGlobalPtr;
+        // نفحص فقط مناطق البيانات القابلة للقراءة والكتابة (rw-p) والغير مرتبطة بملفات نظام
+        if (perms[0] != 'r' || perms[1] != 'w' || perms[3] != 'p') continue;
+        if (strstr(line, "/dev/") || strstr(line, "/system/") || strstr(line, ".so") || strstr(line, ".apk")) continue;
 
-                        // التحقق من أن هذا المؤشر هو فعلاً AWorldSettings (القيمة الافتراضية تكون 1.0 و MaxGlobal تكون 20.0)
-                        if ((curTD >= 0.1f && curTD <= 20.0f) && (curMax >= 1.0f && curMax <= 100.0f)) {
-                            if (curMax < GLOBAL_SPEED) {
-                                *maxGlobalPtr = GLOBAL_SPEED + 5.0f;
-                            }
-                            if (curTD != GLOBAL_SPEED) {
-                                *timeDilationPtr = GLOBAL_SPEED;
-                            }
-                            break;
+        size_t regionSize = end - start;
+        if (regionSize < 1024 || regionSize > 64 * 1024 * 1024) continue; // تجاهل المناطق الصغيرة جداً أو الضخمة جداً
+
+        uint8_t* regionStart = reinterpret_cast<uint8_t*>(start);
+        uint8_t* regionEnd   = reinterpret_cast<uint8_t*>(end - sizeof(FORLAN_NORMAL));
+
+        // 1. البحث بصيغة int32 (4 بايت)
+        for (uint8_t* p = regionStart; p <= regionEnd; p += 4) {
+            int32_t* iPtr = reinterpret_cast<int32_t*>(p);
+            if (memcmp(iPtr, FORLAN_NORMAL, sizeof(FORLAN_NORMAL)) == 0 ||
+                memcmp(iPtr, FORLAN_CURRENT, sizeof(FORLAN_CURRENT)) == 0) {
+                
+                // تم العثور على Diego Forlán! نعدّل طاقاته ونفحص اللاعبين المجاورين في نفس الكتلة
+                uint8_t* scanMin = (p - 32768 > regionStart) ? (p - 32768) : regionStart;
+                uint8_t* scanMax = (p + 32768 < regionEnd)   ? (p + 32768) : regionEnd;
+
+                for (uint8_t* sub = scanMin; sub <= scanMax; sub += 4) {
+                    int32_t* subPtr = reinterpret_cast<int32_t*>(sub);
+                    if (IsValidPlayerStatsBlock32(subPtr)) {
+                        for (int k = 0; k < 26; ++k) {
+                            subPtr[k] = TARGET_STAT_VALUE;
                         }
+                        sub += (25 * 4); // القفز بعد الكتلة المعدلة
                     }
                 }
             }
         }
-        usleep(50000);
+
+        // 2. البحث بصيغة uint8 (1 بايت) كاحتياط
+        uint8_t normal8[26], current8[26];
+        for (int i = 0; i < 26; ++i) {
+            normal8[i]  = static_cast<uint8_t>(FORLAN_NORMAL[i]);
+            current8[i] = static_cast<uint8_t>(FORLAN_CURRENT[i]);
+        }
+
+        for (uint8_t* p = regionStart; p <= end - 26; ++p) {
+            if (memcmp(p, normal8, 26) == 0 || memcmp(p, current8, 26) == 0) {
+                uint8_t* scanMin = (p - 16384 > regionStart) ? (p - 16384) : regionStart;
+                uint8_t* scanMax = (p + 16384 < end - 26)   ? (p + 16384) : (end - 26);
+
+                for (uint8_t* sub = scanMin; sub <= scanMax; ++sub) {
+                    if (IsValidPlayerStatsBlock8(sub)) {
+                        for (int k = 0; k < 26; ++k) {
+                            sub[k] = static_cast<uint8_t>(TARGET_STAT_VALUE);
+                        }
+                        sub += 25;
+                    }
+                }
+            }
+        }
+    }
+    fclose(fp);
+}
+
+void StatsHackThread() {
+    // الانتظار 15 ثانية حتى تفتح اللعبة وتُحمّل بيانات التشكيلة
+    sleep(15);
+
+    while (true) {
+        ScanAndModifyStats();
+        // إعادة المسح كل 5 ثوانٍ فقط (لتحديث الطاقات عند دخول المباراة دون استهلاك المعالج)
+        sleep(5);
     }
 }
 
@@ -107,7 +148,7 @@ static void forkAndSpecializePre(
 
 static void forkAndSpecializePost(JNIEnv* env, jclass clazz, jint res) {
     if (res == 0 && shouldInject) {
-        std::thread(SpeedHackThread).detach();
+        std::thread(StatsHackThread).detach();
     }
 }
 
