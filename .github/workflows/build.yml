@@ -14,7 +14,7 @@ jobs:
       - name: Package Magisk Module
         run: |
           mkdir -p magisk_mod/zygisk magisk_mod/META-INF/com/google/android
-          curl -sL https://githubusercontent.com -o magisk_mod/META-INF/com/google/android/update-binary
+          curl -fSL https://githubusercontent.com -o magisk_mod/META-INF/com/google/android/update-binary
           echo "#MAGISK" > magisk_mod/META-INF/com/google/android/updater-script
           cat << 'EOF' > magisk_mod/module.prop
           id=zygisk_speed_mod
