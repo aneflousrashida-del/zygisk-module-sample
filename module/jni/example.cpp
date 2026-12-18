@@ -1,79 +1,111 @@
-/* Copyright 2022-2023 John "topjohnwu" Wu
- *
- * Permission to use, copy, modify, and/or distribute this software for any
- * purpose with or without fee is hereby granted.
- *
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
- * REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
- * AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
- * INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
- * LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
- * OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
- * PERFORMANCE OF THIS SOFTWARE.
- */
-
 #include <cstdlib>
 #include <unistd.h>
 #include <fcntl.h>
-#include <android/log.h>
-
+#include <thread>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include "zygisk.hpp"
 
 using zygisk::Api;
 using zygisk::AppSpecializeArgs;
-using zygisk::ServerSpecializeArgs;
 
-#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, "MyModule", __VA_ARGS__)
+// --- الإزاحات المؤكدة من لعبتك ---
+constexpr uintptr_t OFFSET_GWORLD              = 0xA62A260;
+constexpr uintptr_t OFFSET_GAME_INSTANCE       = 0x0180;
+constexpr uintptr_t OFFSET_LOCAL_PLAYERS       = 0x0038;
+constexpr uintptr_t OFFSET_PLAYER_CONTROLLER   = 0x0030;
+constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN   = 0x02A0;
+constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION= 0x0098;
 
-class MyModule : public zygisk::ModuleBase {
+// السرعة المطلوبة (1.5x)
+constexpr float TARGET_SPEED = 1.5f;
+
+// ضع اسم حزمة لعبتك هنا مكان com.example.game
+constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
+
+uintptr_t GetLibBase(const char* libName) {
+    FILE* fp = fopen("/proc/self/maps", "r");
+    if (!fp) return 0;
+    char line[512];
+    uintptr_t base = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        if (strstr(line, libName)) {
+            base = strtoull(line, nullptr, 16);
+            break;
+        }
+    }
+    fclose(fp);
+    return base;
+}
+
+template <typename T>
+T ReadMem(uintptr_t addr) {
+    if (addr < 0x10000000 || addr > 0x7FFFFFFFFFFF) return T{};
+    return *reinterpret_cast<T*>(addr);
+}
+
+void SpeedHackThread() {
+    uintptr_t ue4Base = 0;
+    while ((ue4Base = GetLibBase("libUE4.so")) == 0) {
+        sleep(1);
+    }
+    sleep(5);
+
+    while (true) {
+        uintptr_t gWorld = ReadMem<uintptr_t>(ue4Base + OFFSET_GWORLD);
+        if (gWorld) {
+            uintptr_t gameInstance = ReadMem<uintptr_t>(gWorld + OFFSET_GAME_INSTANCE);
+            if (gameInstance) {
+                uintptr_t localPlayersData = ReadMem<uintptr_t>(gameInstance + OFFSET_LOCAL_PLAYERS);
+                if (localPlayersData) {
+                    uintptr_t localPlayer = ReadMem<uintptr_t>(localPlayersData);
+                    if (localPlayer) {
+                        uintptr_t playerController = ReadMem<uintptr_t>(localPlayer + OFFSET_PLAYER_CONTROLLER);
+                        if (playerController) {
+                            uintptr_t myPawn = ReadMem<uintptr_t>(playerController + OFFSET_ACKNOWLEDGED_PAWN);
+                            if (myPawn) {
+                                float* timeDilationPtr = reinterpret_cast<float*>(myPawn + OFFSET_CUSTOM_TIME_DILATION);
+                                if (*timeDilationPtr != TARGET_SPEED) {
+                                    *timeDilationPtr = TARGET_SPEED;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        usleep(50000);
+    }
+}
+
+class SpeedModule : public zygisk::ModuleBase {
 public:
-    void onLoad(Api *api, JNIEnv *env) override {
+    void onLoad(Api* api, JNIEnv* env) override {
         this->api = api;
         this->env = env;
     }
 
-    void preAppSpecialize(AppSpecializeArgs *args) override {
-        // Use JNI to fetch our process name
-        const char *process = env->GetStringUTFChars(args->nice_name, nullptr);
-        preSpecialize(process);
-        env->ReleaseStringUTFChars(args->nice_name, process);
+    void preAppSpecialize(AppSpecializeArgs* args) override {
+        const char* process = env->GetStringUTFChars(args->nice_name, nullptr);
+        if (process && strcmp(process, TARGET_PACKAGE) == 0) {
+            shouldInject = true;
+        } else {
+            api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+        }
+        if (process) env->ReleaseStringUTFChars(args->nice_name, process);
     }
 
-    void preServerSpecialize(ServerSpecializeArgs *args) override {
-        preSpecialize("system_server");
+    void postAppSpecialize(const AppSpecializeArgs* args) override {
+        if (shouldInject) {
+            std::thread(SpeedHackThread).detach();
+        }
     }
 
 private:
-    Api *api;
-    JNIEnv *env;
-
-    void preSpecialize(const char *process) {
-        // Demonstrate connecting to to companion process
-        // We ask the companion for a random number
-        unsigned r = 0;
-        int fd = api->connectCompanion();
-        read(fd, &r, sizeof(r));
-        close(fd);
-        LOGD("process=[%s], r=[%u]\n", process, r);
-
-        // Since we do not hook any functions, we should let Zygisk dlclose ourselves
-        api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
-    }
-
+    Api* api = nullptr;
+    JNIEnv* env = nullptr;
+    bool shouldInject = false;
 };
 
-static int urandom = -1;
-
-static void companion_handler(int i) {
-    if (urandom < 0) {
-        urandom = open("/dev/urandom", O_RDONLY);
-    }
-    unsigned r;
-    read(urandom, &r, sizeof(r));
-    LOGD("companion r=[%u]\n", r);
-    write(i, &r, sizeof(r));
-}
-
-// Register our module class and the companion handler function
-REGISTER_ZYGISK_MODULE(MyModule)
-REGISTER_ZYGISK_COMPANION(companion_handler)
+REGISTER_ZYGISK_MODULE(SpeedModule)
