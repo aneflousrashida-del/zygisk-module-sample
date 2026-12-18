@@ -5,10 +5,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include "zygisk.hpp"
-
-using zygisk::Api;
-using zygisk::AppSpecializeArgs;
 
 // --- الإزاحات المؤكدة من لعبتك ---
 constexpr uintptr_t OFFSET_GWORLD              = 0xA62A260;
@@ -20,9 +16,6 @@ constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION= 0x0098;
 
 // السرعة المطلوبة (1.5x)
 constexpr float TARGET_SPEED = 1.5f;
-
-// ضع اسم حزمة لعبتك هنا مكان com.example.game
-constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
 
 uintptr_t GetLibBase(const char* libName) {
     FILE* fp = fopen("/proc/self/maps", "r");
@@ -79,33 +72,8 @@ void SpeedHackThread() {
     }
 }
 
-class SpeedModule : public zygisk::ModuleBase {
-public:
-    void onLoad(Api* api, JNIEnv* env) override {
-        this->api = api;
-        this->env = env;
-    }
-
-    void preAppSpecialize(AppSpecializeArgs* args) override {
-        const char* process = env->GetStringUTFChars(args->nice_name, nullptr);
-        if (process && strcmp(process, TARGET_PACKAGE) == 0) {
-            shouldInject = true;
-        } else {
-            api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
-        }
-        if (process) env->ReleaseStringUTFChars(args->nice_name, process);
-    }
-
-    void postAppSpecialize(const AppSpecializeArgs* args) override {
-        if (shouldInject) {
-            std::thread(SpeedHackThread).detach();
-        }
-    }
-
-private:
-    Api* api = nullptr;
-    JNIEnv* env = nullptr;
-    bool shouldInject = false;
-};
-
-REGISTER_ZYGISK_MODULE(SpeedModule)
+// نقطة البداية التلقائية عند تحميل المكتبة عبر LD_PRELOAD
+__attribute__((constructor))
+void InitSpeedModule() {
+    std::thread(SpeedHackThread).detach();
+}
