@@ -15,10 +15,7 @@ constexpr uintptr_t OFFSET_PLAYER_CONTROLLER    = 0x0030;
 constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN    = 0x02A0;
 constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION = 0x0098;
 
-// السرعة المطلوبة (1.5x)
 constexpr float TARGET_SPEED = 1.5f;
-
-// اسم حزمة اللعبة المستهدفة
 constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
 
 static bool shouldInject = false;
@@ -78,7 +75,7 @@ void SpeedHackThread() {
     }
 }
 
-// --- دوال Riru v26 القياسية ---
+// --- دوال Riru v26 المصححة ---
 static void forkAndSpecializePre(
         JNIEnv* env, jclass clazz, jint* uid, jint* gid, jintArray* gids, jint* runtimeFlags,
         jobjectArray* rlimits, jint* mountExternal, jstring* seInfo, jstring* niceName,
@@ -112,11 +109,11 @@ struct RiruModuleInfoV26 {
     const char* versionName;
     void (*onModuleLoaded)();
     int (*shouldSkipUid)(int uid);
-    void (*forkAndSpecializePre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jintArray*, jintArray*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jobjectArray*);
+    void (*forkAndSpecializePre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jintArray*, jintArray*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jboolean*);
     void (*forkAndSpecializePost)(JNIEnv*, jclass, jint);
     void (*forkSystemServerPre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jlong*, jlong*);
     void (*forkSystemServerPost)(JNIEnv*, jclass, jint);
-    void (*specializeAppProcessPre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jobjectArray*);
+    void (*specializeAppProcessPre)(JNIEnv*, jclass, jint*, jint*, jintArray*, jint*, jobjectArray*, jint*, jstring*, jstring*, jboolean*, jstring*, jstring*, jboolean*, jobjectArray*, jobjectArray*, jboolean*, jboolean*);
     void (*specializeAppProcessPost)(JNIEnv*, jclass);
 };
 
