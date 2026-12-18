@@ -7,23 +7,14 @@
 #include <cstring>
 #include <jni.h>
 
-// --- الإزاحات المؤكدة من لعبتك و SDK ---
-constexpr uintptr_t OFFSET_GWORLD               = 0xA62A260;
-constexpr uintptr_t OFFSET_GAME_INSTANCE        = 0x0180; // UWorld::OwningGameInstance
-constexpr uintptr_t OFFSET_LOCAL_PLAYERS        = 0x0038; // UGameInstance::LocalPlayers
-constexpr uintptr_t OFFSET_PLAYER_CONTROLLER    = 0x0030; // UPlayer::PlayerController
-constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN    = 0x02A0; // APlayerController::AcknowledgedPawn
-constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION = 0x0098; // AActor::CustomTimeDilation
+// --- الإزاحات المؤكدة من لعبتك و صورتك ---
+constexpr uintptr_t OFFSET_GWORLD                  = 0xA62A260;
+constexpr uintptr_t OFFSET_PERSISTENT_LEVEL        = 0x0030; // UWorld::PersistentLevel
+constexpr uintptr_t OFFSET_TIME_DILATION           = 0x02E8; // AWorldSettings::TimeDilation
+constexpr uintptr_t OFFSET_MAX_GLOBAL_TIME_DILATION= 0x02F8; // AWorldSettings::MaxGlobalTimeDilation
 
-// --- إزاحات مكون الحركة (UCharacterMovementComponent) ---
-constexpr uintptr_t OFFSET_CHARACTER_MOVEMENT   = 0x0288; // ACharacter::CharacterMovement
-constexpr uintptr_t OFFSET_MAX_WALK_SPEED       = 0x018C; // أقصى سرعة جري
-constexpr uintptr_t OFFSET_MAX_ACCELERATION     = 0x01A0; // أقصى تسارع
-
-// --- القيم المنفصلة (عدّل كل واحد منها كما تريد) ---
-constexpr float MULT_TIME_DILATION = 1.0f; // سرعة الزمن (1.0 = طبيعي، 1.5 = أسرع بنصف، 2.0 = الضعف)
-constexpr float MULT_WALK_SPEED    = 2.0f; // مضاعفة أقصى سرعة جري (× 2)
-constexpr float MULT_ACCELERATION  = 2.0f; // مضاعفة أقصى تسارع (× 2)
+// --- السرعة العامة المطلوبة (عدّلها كما تريد: 1.3f أو 1.5f أو 2.0f) ---
+constexpr float GLOBAL_SPEED = 1.5f;
 
 // اسم حزمة اللعبة المستهدفة
 constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
@@ -62,57 +53,32 @@ void SpeedHackThread() {
     }
     sleep(5);
 
-    uintptr_t lastMoveComp = 0;
-    float baseWalkSpeed = 0.0f;
-    float baseAcceleration = 0.0f;
+    // الإزاحات المحتملة لمؤشر WorldSettings داخل ULevel في UE4
+    constexpr uintptr_t POSSIBLE_WS_OFFSETS[] = {0x0248, 0x0250, 0x0240, 0x0258};
 
     while (true) {
         uintptr_t gWorld = ReadMem<uintptr_t>(ue4Base + OFFSET_GWORLD);
         if (IsValidPtr(gWorld)) {
-            uintptr_t gameInstance = ReadMem<uintptr_t>(gWorld + OFFSET_GAME_INSTANCE);
-            if (IsValidPtr(gameInstance)) {
-                uintptr_t localPlayersData = ReadMem<uintptr_t>(gameInstance + OFFSET_LOCAL_PLAYERS);
-                if (IsValidPtr(localPlayersData)) {
-                    uintptr_t localPlayer = ReadMem<uintptr_t>(localPlayersData);
-                    if (IsValidPtr(localPlayer)) {
-                        uintptr_t playerController = ReadMem<uintptr_t>(localPlayer + OFFSET_PLAYER_CONTROLLER);
-                        if (IsValidPtr(playerController)) {
-                            uintptr_t myPawn = ReadMem<uintptr_t>(playerController + OFFSET_ACKNOWLEDGED_PAWN);
-                            if (IsValidPtr(myPawn)) {
-                                // 1. التحكم المنفصل في CustomTimeDilation
-                                float* timeDilationPtr = reinterpret_cast<float*>(myPawn + OFFSET_CUSTOM_TIME_DILATION);
-                                if (*timeDilationPtr != MULT_TIME_DILATION) {
-                                    *timeDilationPtr = MULT_TIME_DILATION;
-                                }
+            uintptr_t level = ReadMem<uintptr_t>(gWorld + OFFSET_PERSISTENT_LEVEL);
+            if (IsValidPtr(level)) {
+                for (uintptr_t wsOff : POSSIBLE_WS_OFFSETS) {
+                    uintptr_t worldSettings = ReadMem<uintptr_t>(level + wsOff);
+                    if (IsValidPtr(worldSettings)) {
+                        float* timeDilationPtr = reinterpret_cast<float*>(worldSettings + OFFSET_TIME_DILATION);
+                        float* maxGlobalPtr    = reinterpret_cast<float*>(worldSettings + OFFSET_MAX_GLOBAL_TIME_DILATION);
 
-                                // 2. التحكم المنفصل في MaxWalkSpeed و MaxAcceleration
-                                uintptr_t moveComp = ReadMem<uintptr_t>(myPawn + OFFSET_CHARACTER_MOVEMENT);
-                                if (IsValidPtr(moveComp)) {
-                                    float* walkSpeedPtr = reinterpret_cast<float*>(moveComp + OFFSET_MAX_WALK_SPEED);
-                                    float* accelPtr     = reinterpret_cast<float*>(moveComp + OFFSET_MAX_ACCELERATION);
+                        float curTD  = *timeDilationPtr;
+                        float curMax = *maxGlobalPtr;
 
-                                    float curWalk  = *walkSpeedPtr;
-                                    float curAccel = *accelPtr;
-
-                                    if (curWalk > 50.0f && curWalk < 5000.0f && curAccel > 50.0f && curAccel < 20000.0f) {
-                                        if (moveComp != lastMoveComp) {
-                                            lastMoveComp     = moveComp;
-                                            baseWalkSpeed    = curWalk;
-                                            baseAcceleration = curAccel;
-                                        }
-
-                                        float targetWalk  = baseWalkSpeed * MULT_WALK_SPEED;
-                                        float targetAccel = baseAcceleration * MULT_ACCELERATION;
-
-                                        if (curWalk < targetWalk - 1.0f) {
-                                            *walkSpeedPtr = targetWalk;
-                                        }
-                                        if (curAccel < targetAccel - 1.0f) {
-                                            *accelPtr = targetAccel;
-                                        }
-                                    }
-                                }
+                        // التحقق من أن هذا المؤشر هو فعلاً AWorldSettings (القيمة الافتراضية تكون 1.0 و MaxGlobal تكون 20.0)
+                        if ((curTD >= 0.1f && curTD <= 20.0f) && (curMax >= 1.0f && curMax <= 100.0f)) {
+                            if (curMax < GLOBAL_SPEED) {
+                                *maxGlobalPtr = GLOBAL_SPEED + 5.0f;
                             }
+                            if (curTD != GLOBAL_SPEED) {
+                                *timeDilationPtr = GLOBAL_SPEED;
+                            }
+                            break;
                         }
                     }
                 }
