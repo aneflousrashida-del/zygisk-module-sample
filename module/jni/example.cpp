@@ -14,15 +14,13 @@ constexpr int TARGET_STAT_VALUE = 99; // القيمة المطلوبة للطا�
 static bool shouldInject = false;
 
 // البصمة الكاملة لطاقات Diego Forlán (26 طاقة بالترتيب الرسمي للعبة)
-// 1. القيم الأساسية (Normal)
 constexpr int32_t FORLAN_NORMAL[26] = {
-    89, 84, 81, 82, 72, 70, 89, 72, 88, 89, // هجوم وتمرير وتسديد
-    80, 86, 89, 70, 76, 85, 79,             // سرعة، تسارع، قوة تسديد، قفز، التحام، توازن، لياقة
-    48, 48, 57, 52,                         // دفاع
-    40, 40, 40, 40, 40                      // حراسة مرمى
+    89, 84, 81, 82, 72, 70, 89, 72, 88, 89,
+    80, 86, 89, 70, 76, 85, 79,
+    48, 48, 57, 52,
+    40, 40, 40, 40, 40
 };
 
-// 2. القيم بعد البوستر/المدرب (Current)
 constexpr int32_t FORLAN_CURRENT[26] = {
     97, 88, 83, 84, 75, 72, 93, 74, 91, 92,
     86, 94, 92, 72, 78, 88, 85,
@@ -30,17 +28,11 @@ constexpr int32_t FORLAN_CURRENT[26] = {
     41, 41, 41, 41, 41
 };
 
-// دالة للتحقق مما إذا كانت الكتلة في الذاكرة تمثل 26 طاقة لاعب صالحة (بين 40 و 110)
 bool IsValidPlayerStatsBlock32(const int32_t* ptr) {
-    int validCount = 0;
     for (int i = 0; i < 26; ++i) {
-        if (ptr[i] >= 40 && ptr[i] <= 115) {
-            validCount++;
-        } else {
-            return false;
-        }
+        if (ptr[i] < 40 || ptr[i] > 115) return false;
     }
-    return validCount == 26;
+    return true;
 }
 
 bool IsValidPlayerStatsBlock8(const uint8_t* ptr) {
@@ -60,25 +52,25 @@ void ScanAndModifyStats() {
         char perms[5] = {0};
         if (sscanf(line, "%lx-%lx %4s", &start, &end, perms) != 3) continue;
 
-        // نفحص فقط مناطق البيانات القابلة للقراءة والكتابة (rw-p) والغير مرتبطة بملفات نظام
         if (perms[0] != 'r' || perms[1] != 'w' || perms[3] != 'p') continue;
         if (strstr(line, "/dev/") || strstr(line, "/system/") || strstr(line, ".so") || strstr(line, ".apk")) continue;
 
         size_t regionSize = end - start;
-        if (regionSize < 1024 || regionSize > 64 * 1024 * 1024) continue; // تجاهل المناطق الصغيرة جداً أو الضخمة جداً
+        if (regionSize < 1024 || regionSize > 64 * 1024 * 1024) continue;
 
-        uint8_t* regionStart = reinterpret_cast<uint8_t*>(start);
-        uint8_t* regionEnd   = reinterpret_cast<uint8_t*>(end - sizeof(FORLAN_NORMAL));
+        uint8_t* regionStart  = reinterpret_cast<uint8_t*>(start);
+        uint8_t* regionLimit  = reinterpret_cast<uint8_t*>(end);
+        uint8_t* regionEnd32  = regionLimit - sizeof(FORLAN_NORMAL);
+        uint8_t* regionEnd8   = regionLimit - 26;
 
         // 1. البحث بصيغة int32 (4 بايت)
-        for (uint8_t* p = regionStart; p <= regionEnd; p += 4) {
+        for (uint8_t* p = regionStart; p <= regionEnd32; p += 4) {
             int32_t* iPtr = reinterpret_cast<int32_t*>(p);
             if (memcmp(iPtr, FORLAN_NORMAL, sizeof(FORLAN_NORMAL)) == 0 ||
                 memcmp(iPtr, FORLAN_CURRENT, sizeof(FORLAN_CURRENT)) == 0) {
                 
-                // تم العثور على Diego Forlán! نعدّل طاقاته ونفحص اللاعبين المجاورين في نفس الكتلة
                 uint8_t* scanMin = (p - 32768 > regionStart) ? (p - 32768) : regionStart;
-                uint8_t* scanMax = (p + 32768 < regionEnd)   ? (p + 32768) : regionEnd;
+                uint8_t* scanMax = (p + 32768 < regionEnd32) ? (p + 32768) : regionEnd32;
 
                 for (uint8_t* sub = scanMin; sub <= scanMax; sub += 4) {
                     int32_t* subPtr = reinterpret_cast<int32_t*>(sub);
@@ -86,23 +78,23 @@ void ScanAndModifyStats() {
                         for (int k = 0; k < 26; ++k) {
                             subPtr[k] = TARGET_STAT_VALUE;
                         }
-                        sub += (25 * 4); // القفز بعد الكتلة المعدلة
+                        sub += (25 * 4);
                     }
                 }
             }
         }
 
-        // 2. البحث بصيغة uint8 (1 بايت) كاحتياط
+        // 2. البحث بصيغة uint8 (1 بايت)
         uint8_t normal8[26], current8[26];
         for (int i = 0; i < 26; ++i) {
             normal8[i]  = static_cast<uint8_t>(FORLAN_NORMAL[i]);
             current8[i] = static_cast<uint8_t>(FORLAN_CURRENT[i]);
         }
 
-        for (uint8_t* p = regionStart; p <= end - 26; ++p) {
+        for (uint8_t* p = regionStart; p <= regionEnd8; ++p) {
             if (memcmp(p, normal8, 26) == 0 || memcmp(p, current8, 26) == 0) {
                 uint8_t* scanMin = (p - 16384 > regionStart) ? (p - 16384) : regionStart;
-                uint8_t* scanMax = (p + 16384 < end - 26)   ? (p + 16384) : (end - 26);
+                uint8_t* scanMax = (p + 16384 < regionEnd8)  ? (p + 16384) : regionEnd8;
 
                 for (uint8_t* sub = scanMin; sub <= scanMax; ++sub) {
                     if (IsValidPlayerStatsBlock8(sub)) {
@@ -119,12 +111,9 @@ void ScanAndModifyStats() {
 }
 
 void StatsHackThread() {
-    // الانتظار 15 ثانية حتى تفتح اللعبة وتُحمّل بيانات التشكيلة
     sleep(15);
-
     while (true) {
         ScanAndModifyStats();
-        // إعادة المسح كل 5 ثوانٍ فقط (لتحديث الطاقات عند دخول المباراة دون استهلاك المعالج)
         sleep(5);
     }
 }
