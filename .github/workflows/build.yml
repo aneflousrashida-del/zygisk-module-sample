@@ -14,7 +14,14 @@ jobs:
       - name: Package Magisk Module
         run: |
           mkdir -p magisk_mod/zygisk
-          cp module/module.prop magisk_mod/
+          cat << 'EOF' > magisk_mod/module.prop
+          id=zygisk_speed_mod
+          name=Zygisk Speed Module
+          version=v1.0
+          versionCode=1
+          author=Developer
+          description=CustomTimeDilation Speed Module
+          EOF
           cp module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a/libexample.so magisk_mod/zygisk/arm64-v8a.so
           cd magisk_mod && zip -r ../Zygisk-Speed-Module.zip *
       - name: Upload Module
