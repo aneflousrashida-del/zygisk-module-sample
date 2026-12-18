@@ -14,7 +14,26 @@ jobs:
       - name: Package Magisk Module
         run: |
           mkdir -p magisk_mod/zygisk magisk_mod/META-INF/com/google/android
-          curl -fSL https://githubusercontent.com -o magisk_mod/META-INF/com/google/android/update-binary
+          cat << 'EOF' > magisk_mod/META-INF/com/google/android/update-binary
+          #!/sbin/sh
+          umask 022
+          ui_print() { echo "$1"; }
+          OUTFD=$2
+          ZIPFILE=$3
+          mount /data 2>/dev/null
+          MODPATH=/data/adb/modules_update/zygisk_speed_mod
+          rm -rf $MODPATH 2>/dev/null
+          mkdir -p $MODPATH
+          unzip -o "$ZIPFILE" -x 'META-INF/*' -d $MODPATH >&2
+          set_perm_recursive() {
+            find "$1" -type d 2>/dev/null | while read dir; do chown $2:$3 "$dir"; chmod $4 "$dir"; done
+            find "$1" -type f 2>/dev/null | while read file; do chown $2:$3 "$file"; chmod $5 "$file"; done
+          }
+          set_perm_recursive $MODPATH 0 0 0755 0644
+          touch $MODPATH/update
+          cp -af $MODPATH/module.prop /data/adb/modules/zygisk_speed_mod/module.prop 2>/dev/null || { mkdir -p /data/adb/modules/zygisk_speed_mod; cp -af $MODPATH/module.prop /data/adb/modules/zygisk_speed_mod/module.prop; }
+          exit 0
+          EOF
           echo "#MAGISK" > magisk_mod/META-INF/com/google/android/updater-script
           cat << 'EOF' > magisk_mod/module.prop
           id=zygisk_speed_mod
