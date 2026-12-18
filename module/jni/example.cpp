@@ -15,7 +15,7 @@ constexpr uintptr_t OFFSET_PLAYER_CONTROLLER    = 0x0030;
 constexpr uintptr_t OFFSET_ACKNOWLEDGED_PAWN    = 0x02A0;
 constexpr uintptr_t OFFSET_CUSTOM_TIME_DILATION = 0x0098;
 
-constexpr float TARGET_SPEED = 1.5f;
+constexpr float TARGET_SPEED = 2.0f;
 constexpr const char* TARGET_PACKAGE = "jp.konami.pesam";
 
 static bool shouldInject = false;
