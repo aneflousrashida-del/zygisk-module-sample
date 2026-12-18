@@ -9,11 +9,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - name: Build Module Zip
+      - name: Build Shared Library
         run: chmod +x gradlew && ./gradlew assembleRelease
+      - name: Package Magisk Module
+        run: |
+          mkdir -p magisk_mod/zygisk
+          cp module/module.prop magisk_mod/
+          cp module/build/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a/libexample.so magisk_mod/zygisk/arm64-v8a.so
+          cd magisk_mod && zip -r ../Zygisk-Speed-Module.zip *
       - name: Upload Module
         uses: actions/upload-artifact@v4
         with:
           name: Zygisk-Speed-Module
-          path: out/*.zip
-          
+          path: Zygisk-Speed-Module.zip
